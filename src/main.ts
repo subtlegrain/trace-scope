@@ -3,9 +3,11 @@ import { contextSeries, filterSteps, toolTable, totals, waterfall, type Totals }
 import { detectLoops, mostExpensiveStep, runDetectors, type Insight } from './core/detectors';
 import { parseTrace } from './core/normalize';
 import type { Trace } from './core/types';
+import { hasHelper, listSessions as listLocal, sessionText, type LocalSession } from './helper';
 import { ContextChart } from './ui/chart';
 import { renderDetail } from './ui/detail';
 import { formatName, renderInsights, renderStats, renderTools } from './ui/panels';
+import { matchSessions, renderSidebar } from './ui/sidebar';
 import * as store from './ui/storage';
 import { Timeline } from './ui/timeline';
 import { $, esc, fmtMs, fmtTokens, ToolColors } from './ui/util';
@@ -42,7 +44,13 @@ const state = {
   limit: 200_000,
   highlight: new Set<number>(),
   expanded: false,
+  /** Sessions discovered by the local helper (empty without it). */
+  local: [] as LocalSession[],
+  sbQuery: '',
+  sbSubagents: false,
 };
+
+const LOCAL_PREFIX = 'cc:';
 
 /* ---------------- DOM ---------------- */
 
@@ -65,6 +73,13 @@ const els = {
   drop: $('#drop'),
   toast: $('#toast'),
   tlMeta: $('#tl-meta'),
+  sidebar: $('#sidebar'),
+  sbList: $('#sb-list'),
+  sbFilter: $<HTMLInputElement>('#sb-filter'),
+  sbCount: $('#sb-count'),
+  sbRefresh: $<HTMLButtonElement>('#sb-refresh'),
+  sbSub: $<HTMLInputElement>('#sb-subagents'),
+  footNote: $('#foot-note'),
 };
 
 const chart = new ContextChart($('#chart'), (i) => select(i));
@@ -117,15 +132,53 @@ function show(id: string, text: string, name: string) {
   renderAll();
   const first = state.view.insights.find((i) => i.steps.length)?.steps[0] ?? 0;
   select(first);
+  renderSessionPicker();
   els.session.value = id;
-  els.del.hidden = id.startsWith('sample:');
+  els.del.hidden = id.startsWith('sample:') || id.startsWith(LOCAL_PREFIX);
+  renderLocalList();
   void store.setPref('last', id);
   const ms = performance.now() - t0;
   els.tlMeta.textContent = `parsed in ${ms < 10 ? ms.toFixed(1) : Math.round(ms)} ms`;
   return true;
 }
 
+async function openLocal(id: string): Promise<boolean> {
+  const meta = state.local.find((s) => s.id === id);
+  if (!meta) return false;
+  try {
+    const text = await sessionText(id);
+    return show(LOCAL_PREFIX + id, text, `${meta.projectName} · ${meta.title ?? meta.sessionId ?? id}`);
+  } catch (err) {
+    toast(`Could not load session: ${(err as Error).message}`, 'err');
+    return false;
+  }
+}
+
+async function refreshLocal(): Promise<void> {
+  if (!hasHelper) return;
+  try {
+    const { sessions } = await listLocal();
+    state.local = sessions;
+  } catch (err) {
+    toast(`Local helper unavailable: ${(err as Error).message}`, 'err');
+  }
+  renderLocalList();
+}
+
+function renderLocalList() {
+  if (!hasHelper) return;
+  const list = matchSessions(state.local, state.sbQuery, state.sbSubagents);
+  const cur = state.view?.id.startsWith(LOCAL_PREFIX) ? state.view.id.slice(LOCAL_PREFIX.length) : null;
+  renderSidebar(els.sbList, list, cur, state.local.length);
+  const visible = state.local.filter((s) => state.sbSubagents || !s.isSubagent).length;
+  els.sbCount.textContent = state.sbQuery ? `${list.length}/${visible}` : String(visible);
+}
+
 async function openSession(id: string) {
+  if (id.startsWith(LOCAL_PREFIX)) {
+    if (await openLocal(id.slice(LOCAL_PREFIX.length))) return;
+    return openSession(SAMPLES[0].id);
+  }
   const sample = SAMPLES.find((s) => s.id === id);
   if (sample) {
     const text = await SAMPLE_LOADERS[sample.file]();
@@ -167,7 +220,9 @@ function renderSessionPicker() {
   const cur = els.session.value;
   const samples = SAMPLES.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
   const mine = state.sessions.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('');
-  els.session.innerHTML = `<optgroup label="Samples">${samples}</optgroup>${mine ? `<optgroup label="Your sessions (IndexedDB)">${mine}</optgroup>` : ''}`;
+  const v = state.view;
+  const local = v && v.id.startsWith(LOCAL_PREFIX) ? `<optgroup label="Local Claude Code session"><option value="${esc(v.id)}">${esc(v.trace.name)}</option></optgroup>` : '';
+  els.session.innerHTML = `${local}<optgroup label="Samples">${samples}</optgroup>${mine ? `<optgroup label="Your sessions (IndexedDB)">${mine}</optgroup>` : ''}`;
   if (cur) els.session.value = cur;
 }
 
@@ -331,6 +386,11 @@ document.addEventListener('click', (e) => {
     renderDetail(els.detail, state.view.trace, state.selected, state.view.series, state.view.colors, state.limit, true);
     return;
   }
+  const local = t.closest<HTMLElement>('[data-local]');
+  if (local) {
+    void openLocal(local.dataset.local!);
+    return;
+  }
   const toolRow = t.closest<HTMLElement>('tr[data-tool]');
   if (toolRow) {
     els.filter.value = toolRow.dataset.tool!;
@@ -422,6 +482,27 @@ window.addEventListener('paste', (e) => {
   void ingestFile(new File([text], `pasted-${new Date().toISOString().slice(11, 19)}.jsonl`));
 });
 
+let sbTimer = 0;
+els.sbFilter.addEventListener('input', () => {
+  clearTimeout(sbTimer);
+  sbTimer = window.setTimeout(() => {
+    state.sbQuery = els.sbFilter.value;
+    renderLocalList();
+  }, 60);
+});
+els.sbSub.addEventListener('change', () => {
+  state.sbSubagents = els.sbSub.checked;
+  renderLocalList();
+});
+els.sbRefresh.addEventListener('click', () => void refreshLocal().then(() => toast('Session list refreshed')));
+// New sessions appear when you come back to the tab.
+let lastFocusRefresh = Date.now();
+window.addEventListener('focus', () => {
+  if (!hasHelper || Date.now() - lastFocusRefresh < 15_000) return;
+  lastFocusRefresh = Date.now();
+  void refreshLocal();
+});
+
 /* ---------------- boot ---------------- */
 
 async function boot() {
@@ -430,8 +511,17 @@ async function boot() {
   if (limit && limit >= 1000) state.limit = limit;
   els.limit.value = String(state.limit);
   renderSessionPicker();
-  const valid = last && (SAMPLES.some((s) => s.id === last) || sessions.some((s) => s.id === last));
-  await openSession(valid ? last! : SAMPLES[0].id);
+  if (hasHelper) {
+    document.body.classList.add('has-helper');
+    els.sidebar.hidden = false;
+    els.footNote.innerHTML = '<span class="dot"></span>Served by your local helper on 127.0.0.1 · read-only access to ~/.claude/projects';
+    await refreshLocal();
+  }
+  const newest = state.local.find((s) => !s.isSubagent);
+  const valid =
+    last &&
+    (SAMPLES.some((s) => s.id === last) || sessions.some((s) => s.id === last) || (last.startsWith(LOCAL_PREFIX) && state.local.some((s) => LOCAL_PREFIX + s.id === last)));
+  await openSession(valid ? last! : newest ? LOCAL_PREFIX + newest.id : SAMPLES[0].id);
   document.body.classList.add('ready');
 }
 

@@ -5,6 +5,26 @@
 
 **Drop an agent/LLM transcript, see exactly where the tokens and time went.** A waterfall of every turn and tool call, a context-growth chart climbing toward the window limit, loop/error/oversized-result insights, and the most expensive step flagged in red. Everything runs in your browser. Nothing leaves the machine.
 
+## Run it on your own Claude Code sessions
+
+```sh
+npx github:subtlegrain/trace-scope
+```
+
+This starts a small local helper (Node 22+, zero runtime dependencies) that serves the app on `http://127.0.0.1:4783/` (or a free port), opens your browser, and adds a **Sessions** sidebar with every session in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), newest first and searchable by project. Options: `--port <n>`, `--no-open`.
+
+### Security model
+
+- Binds to `127.0.0.1` only. Read-only access to the sessions directory.
+- A random token is generated on every run and injected into the served page. Every `/api` call must send it in `X-Trace-Scope-Token`.
+- `Host` must be the helper's own `127.0.0.1:<port>` (blocks DNS rebinding). A present `Origin` or `Sec-Fetch-Site` must be same-origin; POSTs must carry `Origin`.
+- Session content is served only by an id from the discovered list. No request path is ever joined onto the filesystem, and symlinks inside the sessions dir are skipped.
+- The page is served with a strict CSP (`script-src 'self'`, `connect-src 'self'`).
+
+Opened any other way (GitHub Pages, `npm run dev`, a file), the app works exactly as before with drag-and-drop, and nothing is sent anywhere.
+
+## Develop
+
 ```sh
 npm install && npm run dev
 ```
@@ -30,7 +50,9 @@ Three sample traces (one per format, each with a loop or an error) load on open.
 | | |
 |---|---|
 | `npm test` | Vitest: fixture tests for all three formats, detectors, malformed input, 5,000-step perf budget (<500 ms) |
-| `npm run build` | type-check + production build to `dist/` (relative `base`, so it works from any path) |
+| `npm run build` | type-check + production build to `dist/` (relative `base`, so it works from any path). `dist/` is committed so `npx github:…` needs no build; rebuild before committing UI changes |
+| `npm start` | run the local helper from a checkout (serves `dist/`) |
+| `npm run smoke:helper` | puppeteer-core smoke test of the helper against a fixture `CLAUDE_CONFIG_DIR` (needs Chrome) |
 | `npm run smoke` | optional Playwright smoke test. Runs only if Chrome/Chromium is already installed (`CHROME_PATH`) |
 | `npm run gen:samples` | regenerate the bundled sample traces |
 
