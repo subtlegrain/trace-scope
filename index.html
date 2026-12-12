@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Drop an agent/LLM transcript, see exactly where the tokens and time went. Runs entirely in your browser." />
+    <title>trace-scope · where did the tokens go?</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2311141b'/%3E%3Crect x='6' y='8' width='9' height='3' rx='1.5' fill='%234f9dff'/%3E%3Crect x='11' y='14.5' width='12' height='3' rx='1.5' fill='%23a48bfa'/%3E%3Crect x='17' y='21' width='9' height='3' rx='1.5' fill='%23ff4d5e'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <svg viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">
+          <rect width="32" height="32" rx="7" fill="#161a23" stroke="#2a3040" />
+          <rect x="6" y="8" width="9" height="3" rx="1.5" fill="#4f9dff" />
+          <rect x="11" y="14.5" width="12" height="3" rx="1.5" fill="#a48bfa" />
+          <rect x="17" y="21" width="9" height="3" rx="1.5" fill="#ff4d5e" />
+        </svg>
+        <span>trace-scope</span>
+      </div>
+      <div class="picker">
+        <select id="session" aria-label="Session"></select>
+        <button id="delete" class="btn icon ghost" title="Remove this session from local storage" hidden>
+          <svg viewBox="0 0 16 16" width="14" height="14"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <span id="format" class="format"></span>
+      <span class="grow"></span>
+      <label class="search">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="4.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="m10.5 10.5 3.2 3.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        <input id="filter" type="search" placeholder="Filter steps, tools, content…" autocomplete="off" spellcheck="false" />
+        <span id="filter-count" class="count"></span>
+        <kbd>/</kbd>
+      </label>
+      <div id="mode" class="seg" role="group" aria-label="Bar width">
+        <button data-mode="tokens">Tokens</button><button data-mode="time">Time</button>
+      </div>
+      <label class="limit" title="Context window limit used for the chart and insights">
+        <span>Window</span>
+        <input id="limit" type="number" min="1000" step="1000" value="200000" />
+        <span class="presets"><button data-limit="128000">128k</button><button data-limit="200000">200k</button><button data-limit="1000000">1M</button></span>
+      </label>
+      <button id="open" class="btn primary">
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 10.5V2.5M4.8 5.6 8 2.4l3.2 3.2M2.5 10.5v2.2c0 .5.4.8.8.8h9.4c.4 0 .8-.3.8-.8v-2.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        Open trace
+      </button>
+      <input id="file" type="file" accept=".jsonl,.json,.ndjson,.txt,application/json" hidden />
+    </header>
+
+    <section id="stats" class="stats" aria-label="Summary"></section>
+
+    <main class="grid">
+      <section class="panel chart-panel">
+        <header class="ph"><h2>Context growth</h2><span class="sub">cumulative tokens in the window after each step · snaps to real <code>usage</code> when present</span></header>
+        <div id="chart" class="chart"></div>
+      </section>
+
+      <section class="panel insights-panel">
+        <header class="ph"><h2>Insights</h2><span id="ins-count" class="badge"></span></header>
+        <ul id="insights" class="insights"></ul>
+      </section>
+
+      <section class="panel timeline-panel">
+        <header class="ph"><h2>Timeline</h2><div id="legend" class="legend"></div><span class="grow"></span><span id="tl-meta" class="sub mono"></span></header>
+        <div id="timeline" class="timeline"></div>
+      </section>
+
+      <aside class="panel detail-panel"><div id="detail" class="detail"></div></aside>
+
+      <section class="panel tools-panel">
+        <header class="ph"><h2>Tools</h2><span class="sub">click a row to filter the timeline</span></header>
+        <table id="tools" class="tools"></table>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span><span class="dot"></span>100% local. Nothing leaves this tab.</span>
+      <span class="keys"><kbd>j</kbd><kbd>k</kbd> step <kbd>p</kbd> pair <kbd>g</kbd><kbd>G</kbd> first/last <kbd>/</kbd> filter <kbd>esc</kbd> clear · drop or paste a .jsonl anywhere</span>
+    </footer>
+
+    <div id="drop" class="drop"><div><svg viewBox="0 0 24 24" width="36" height="36"><path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5M4 15v3.5c0 .8.7 1.5 1.5 1.5h13c.8 0 1.5-.7 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Drop a transcript</b><span>OpenAI · Anthropic · Claude Code · JSON or JSONL</span></div></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
