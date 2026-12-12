@@ -37,14 +37,17 @@ const SEV_ICON: Record<Insight['severity'], string> = {
   info: '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.9v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
 };
 
-export function renderInsights(root: HTMLElement, insights: Insight[], warnings: string[], skipped: number): void {
+export function renderInsights(root: HTMLElement, insights: Insight[], warnings: string[], skipped: number, action?: (ins: Insight, k: number) => string): void {
   const items = insights.map((ins, k) => {
     const chips = ins.steps.slice(0, 8).map((i) => `<button class="stepchip" data-goto="${i}">#${i + 1}</button>`).join('');
     const more = ins.steps.length > 8 ? `<span class="dim">+${ins.steps.length - 8}</span>` : '';
     return `<li class="ins sev-${ins.severity} kind-${ins.kind}" data-ins="${k}" ${ins.steps.length ? `data-goto="${ins.steps[0]}"` : ''}>
       <span class="ico">${SEV_ICON[ins.severity]}</span>
       <div class="ins-body"><div class="ins-title">${esc(ins.title)}</div><div class="ins-detail">${esc(ins.detail)}</div>
-      ${chips ? `<div class="chips">${chips}${more}</div>` : ''}</div></li>`;
+      ${chips ? `<div class="chips">${chips}${more}</div>` : ''}</div>${(() => {
+        const a = action?.(ins, k);
+        return a ? `<div class="ins-act">${a}</div>` : '';
+      })()}</li>`;
   });
   if (skipped || warnings.length) {
     items.push(`<li class="ins sev-warning kind-parse"><span class="ico">${SEV_ICON.warning}</span><div class="ins-body">

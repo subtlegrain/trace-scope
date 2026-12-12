@@ -16,6 +16,8 @@ import { createServer } from 'node:http';
 import { extname, join, normalize, resolve } from 'node:path';
 import { discoverSessions, isInside, projectsDir } from './discover.mjs';
 import { SummaryCache } from './cache.mjs';
+import { handleFix } from './fix.mjs';
+import { findOnPath } from './launch.mjs';
 
 export const TOKEN_HEADER = 'x-trace-scope-token';
 
@@ -71,7 +73,7 @@ export function injectToken(html, token) {
 }
 
 /**
- * @param {{ distDir: string, env?: NodeJS.ProcessEnv, token?: string, cache?: SummaryCache }} opts
+ * @param {{ distDir: string, env?: NodeJS.ProcessEnv, token?: string, cache?: SummaryCache, launch?: typeof import('./launch.mjs').launchFix }} opts
  */
 export function createHelper(opts) {
   const env = opts.env ?? process.env;
@@ -86,6 +88,21 @@ export function createHelper(opts) {
   async function sessions() {
     const found = await discoverSessions(root);
     return cache.summarize(found);
+  }
+
+  async function readBody(req, limit = 64 * 1024) {
+    let size = 0;
+    const chunks = [];
+    for await (const c of req) {
+      size += c.length;
+      if (size > limit) throw Object.assign(new Error('body too large'), { status: 413 });
+      chunks.push(c);
+    }
+    try {
+      return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    } catch {
+      throw Object.assign(new Error('invalid JSON'), { status: 400 });
+    }
   }
 
   const send = (res, status, body, type = 'application/json; charset=utf-8', extra = {}) => {
@@ -119,6 +136,14 @@ export function createHelper(opts) {
       if (!entry || !isInside(root, entry.file)) return send(res, 404, { error: 'unknown session' });
       const text = await readFile(entry.file, 'utf8');
       return send(res, 200, text, 'application/x-ndjson; charset=utf-8');
+    }
+    if (req.method === 'GET' && path === '/api/health') {
+      return send(res, 200, { claude: !!findOnPath('claude', env), platform: process.platform });
+    }
+    if (req.method === 'POST' && path === '/api/fix') {
+      if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) return send(res, 415, { error: 'JSON required' });
+      const r = await handleFix(await readBody(req), { sessions, env, launch: opts.launch });
+      return send(res, r.status, r.body);
     }
     if (req.method === 'GET' && path === '/api/usage') {
       const list = await sessions();

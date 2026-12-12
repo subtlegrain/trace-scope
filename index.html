@@ -19,8 +19,8 @@
         </svg>
         <span>trace-scope</span>
       </div>
-      <div id="views" class="seg views" role="tablist" aria-label="View" hidden>
-        <button data-view="session" class="on" role="tab">Session</button><button data-view="usage" role="tab">Usage</button>
+      <div id="views" class="seg views" role="tablist" aria-label="View">
+        <button data-view="session" class="on" role="tab">Session</button><button data-view="usage" role="tab" hidden>Usage</button><button data-view="fixes" role="tab">Fixes</button>
       </div>
       <div class="picker s-only">
         <select id="session" aria-label="Session"></select>
@@ -58,7 +58,7 @@
         <span id="sb-count" class="sub mono"></span>
         <span class="grow"></span>
         <button id="sb-refresh" class="btn sm icon ghost-n" title="Rescan ~/.claude/projects">
-          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v2.8h-2.8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
       <label class="sb-search">
@@ -94,6 +94,7 @@
       </section>
     </main>
     <main id="usage" class="usage" hidden aria-label="Usage across local sessions"></main>
+    <main id="fixes" class="usage" hidden aria-label="Fix history"></main>
     </div>
     </div>
 
@@ -103,6 +104,25 @@
     </footer>
 
     <div id="drop" class="drop"><div><svg viewBox="0 0 24 24" width="36" height="36"><path d="M12 15V4m-4.5 4.5L12 4l4.5 4.5M4 15v3.5c0 .8.7 1.5 1.5 1.5h13c.8 0 1.5-.7 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><b>Drop a transcript</b><span>OpenAI · Anthropic · Claude Code · JSON or JSONL</span></div></div>
+    <dialog id="fix-dialog" class="dlg" aria-labelledby="fx-title">
+      <form method="dialog">
+        <header class="dlg-head"><span class="dlg-kicker">Fix with Claude Code</span><h2 id="fx-title"></h2></header>
+        <div class="dlg-body">
+          <label>Working directory</label>
+          <code id="fx-cwd" class="fx-pre one"></code>
+          <label>Command that will run</label>
+          <pre id="fx-cmd" class="fx-pre"></pre>
+          <p id="fx-note" class="dlg-note"></p>
+          <div id="fx-error" class="fx-error" hidden></div>
+        </div>
+        <footer class="dlg-foot">
+          <button value="cancel" class="btn">Cancel</button>
+          <span class="grow"></span>
+          <button type="button" id="fx-copy" class="btn">Copy command</button>
+          <button type="button" id="fx-run" class="btn primary">Open terminal and run</button>
+        </footer>
+      </form>
+    </dialog>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

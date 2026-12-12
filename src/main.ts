@@ -3,13 +3,15 @@ import { contextSeries, filterSteps, toolTable, totals, waterfall, type Totals }
 import { detectLoops, mostExpensiveStep, runDetectors, type Insight } from './core/detectors';
 import { parseTrace } from './core/normalize';
 import type { Trace } from './core/types';
+import { findingFromCross, findingFromInsight } from './core/fixes';
 import { aggregateUsage, type SessionSummary, type UsageReport } from './core/usage';
 import { hasHelper, listSessions as listLocal, sessionText, usageSummaries, type LocalSession } from './helper';
 import { ContextChart } from './ui/chart';
 import { renderDetail } from './ui/detail';
 import { formatName, renderInsights, renderStats, renderTools } from './ui/panels';
 import { matchSessions, renderSidebar } from './ui/sidebar';
-import { dailyChart, renderUsage } from './ui/usage';
+import { dailyChart, findingTitle, renderUsage } from './ui/usage';
+import { canLaunch, copyFix, fixButtonHtml, handleFixesClick, initFixDialog, openFixDialog, renderFixes, type FixRequest } from './ui/fix';
 import * as store from './ui/storage';
 import { Timeline } from './ui/timeline';
 import { $, esc, fmtMs, fmtTokens, ToolColors } from './ui/util';
@@ -50,13 +52,14 @@ const state = {
   local: [] as LocalSession[],
   sbQuery: '',
   sbSubagents: false,
-  page: 'session' as 'session' | 'usage',
+  page: 'session' as Page,
   summaries: null as SessionSummary[] | null,
   report: null as UsageReport | null,
   showCacheRead: false,
 };
 
 const LOCAL_PREFIX = 'cc:';
+type Page = 'session' | 'usage' | 'fixes';
 
 /* ---------------- DOM ---------------- */
 
@@ -88,6 +91,7 @@ const els = {
   footNote: $('#foot-note'),
   views: $('#views'),
   usage: $('#usage'),
+  fixes: $('#fixes'),
 };
 
 const chart = new ContextChart($('#chart'), (i) => select(i));
@@ -113,7 +117,7 @@ function buildView(id: string, trace: Trace): View {
     totals: t,
     colors: new ToolColors(trace.steps),
     loopSteps: new Set(loops.flatMap((l) => l.steps)),
-    insights: runDetectors(trace.steps, t.peakContext, { windowLimit: state.limit }),
+    insights: runDetectors(trace.steps, t.peakContext, { windowLimit: state.limit, usage: trace.usage }),
   };
 }
 
@@ -256,7 +260,7 @@ function renderAll() {
   const maxLabel = ms ? `#${mi + 1} ${ms.toolName ?? ms.role} · ${state.mode === 'time' ? fmtMs(ms.durationMs ?? 0) : `${fmtTokens(ms.tokens)} tok`}` : '–';
   renderStats(els.stats, v.trace, v.totals, state.limit, maxLabel);
   els.format.innerHTML = `${formatName(v.trace.format)}${v.trace.model ? ` · <span class="mono">${esc(v.trace.model)}</span>` : ''}`;
-  renderInsights(els.insights, v.insights, v.trace.warnings, v.trace.skipped);
+  renderInsights(els.insights, v.insights, v.trace.warnings, v.trace.skipped, (_ins, k) => fixButtonHtml(`i:${k}`, insightFixRequest(k)));
   els.insCount.textContent = String(v.insights.filter((i) => i.severity !== 'info').length);
   renderTools(els.tools, toolTable(v.trace.steps), v.colors, v.trace.hasTimestamps, v.totals.tokens);
   els.legend.innerHTML =
@@ -361,7 +365,7 @@ els.limit.addEventListener('change', () => {
   void store.setPref('limit', n);
   if (state.page === 'usage') renderUsageView();
   if (state.view) {
-    state.view.insights = runDetectors(state.view.trace.steps, state.view.totals.peakContext, { windowLimit: n });
+    state.view.insights = runDetectors(state.view.trace.steps, state.view.totals.peakContext, { windowLimit: n, usage: state.view.trace.usage });
     renderAll();
     if (state.selected >= 0) renderDetail(els.detail, state.view.trace, state.selected, state.view.series, state.view.colors, n, state.expanded);
   }
@@ -383,6 +387,12 @@ els.file.addEventListener('change', () => {
 // Generic click delegation: data-goto jumps to a step, data-nav steps, data-act expands.
 document.addEventListener('click', (e) => {
   const t = e.target as HTMLElement;
+  const fix = t.closest<HTMLElement>('[data-fix]');
+  if (fix) {
+    e.stopPropagation();
+    startFix(fix.dataset.fix!);
+    return;
+  }
   const goto = t.closest<HTMLElement>('[data-goto]');
   if (goto) {
     select(Number(goto.dataset.goto));
@@ -422,6 +432,7 @@ els.insights.addEventListener('mouseleave', () => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if ((document.getElementById('fix-dialog') as HTMLDialogElement | null)?.open) return;
   const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement;
   if (e.key === 'Escape') {
     if (els.filter.value) {
@@ -491,12 +502,71 @@ window.addEventListener('paste', (e) => {
   void ingestFile(new File([text], `pasted-${new Date().toISOString().slice(11, 19)}.jsonl`));
 });
 
+/* ---------------- fix with Claude Code ---------------- */
+
+/** The project directory a trace ran in (Claude Code events carry `cwd`). */
+function traceCwd(v: View): string | undefined {
+  for (const s of v.trace.steps) {
+    const cwd = (s.raw as { cwd?: unknown } | null)?.cwd;
+    if (typeof cwd === 'string' && cwd) return cwd;
+  }
+  return undefined;
+}
+
+function currentLocal(): LocalSession | undefined {
+  const id = state.view?.id;
+  return id?.startsWith(LOCAL_PREFIX) ? state.local.find((s) => LOCAL_PREFIX + s.id === id) : undefined;
+}
+
+function insightFixRequest(k: number): FixRequest | null {
+  const v = state.view;
+  const ins = v?.insights[k];
+  if (!v || !ins) return null;
+  const local = currentLocal();
+  const finding = findingFromInsight(ins, { transcript: local?.file });
+  if (!finding) return null;
+  const projectDir = local?.project ?? traceCwd(v);
+  return {
+    finding,
+    title: ins.title,
+    projectDir,
+    projectName: local?.projectName ?? projectDir?.split(/[\\/]/).filter(Boolean).pop(),
+    sessionIds: local ? [local.id] : undefined,
+  };
+}
+
+function crossFixRequest(i: number): FixRequest | null {
+  const f = state.report?.findings[i];
+  const finding = f && findingFromCross(f);
+  if (!f || !finding) return null;
+  return { finding, title: findingTitle(f), projectDir: f.project, projectName: f.projectName, sessionIds: f.sessions.map((s) => s.id) };
+}
+
+function startFix(ref: string) {
+  const [src, n] = ref.split(':');
+  const req = src === 'x' ? crossFixRequest(Number(n)) : insightFixRequest(Number(n));
+  if (!req) return;
+  if (canLaunch(req)) openFixDialog(req);
+  else void copyFix(req, toast);
+}
+
+function refreshFixMarks() {
+  if (state.page === 'usage') renderUsageView();
+  else if (state.page === 'fixes') renderFixes(els.fixes);
+  else if (state.view) renderInsights(els.insights, state.view.insights, state.view.trace.warnings, state.view.trace.skipped, (_ins, k) => fixButtonHtml(`i:${k}`, insightFixRequest(k)));
+}
+initFixDialog(toast, refreshFixMarks);
+els.fixes.addEventListener('click', (e) => handleFixesClick(e, toast, () => renderFixes(els.fixes)));
+
 /* ---------------- usage view ---------------- */
 
-function setPage(page: 'session' | 'usage') {
+function setPage(page: Page) {
   state.page = page;
   document.body.classList.toggle('view-usage', page === 'usage');
+  document.body.classList.toggle('view-fixes', page === 'fixes');
   els.usage.hidden = page !== 'usage';
+  els.fixes.hidden = page !== 'fixes';
+  if (page === 'fixes') renderFixes(els.fixes);
   for (const b of els.views.querySelectorAll<HTMLButtonElement>('[data-view]')) {
     b.classList.toggle('on', b.dataset.view === page);
     b.setAttribute('aria-selected', String(b.dataset.view === page));
@@ -509,7 +579,7 @@ function renderUsageView() {
   if (!state.summaries) return;
   const t0 = performance.now();
   state.report = aggregateUsage(state.summaries, { now: Date.now(), days: 30, windowLimit: state.limit });
-  renderUsage(els.usage, state.report, { limit: state.limit, showCacheRead: state.showCacheRead });
+  renderUsage(els.usage, state.report, { limit: state.limit, showCacheRead: state.showCacheRead, findingAction: (_f, i) => fixButtonHtml(`x:${i}`, crossFixRequest(i)) });
   els.tlMeta.dataset.usageMs = String(Math.round(performance.now() - t0));
 }
 
@@ -531,7 +601,7 @@ function loadUsage(): Promise<void> {
 
 els.views.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
-  if (b) setPage(b.dataset.view as 'session' | 'usage');
+  if (b) setPage(b.dataset.view as Page);
 });
 els.usage.addEventListener('change', (e) => {
   if ((e.target as HTMLElement).id !== 'u-cache') return;
@@ -599,7 +669,7 @@ async function boot() {
   if (hasHelper) {
     document.body.classList.add('has-helper');
     els.sidebar.hidden = false;
-    els.views.hidden = false;
+    els.views.querySelector<HTMLElement>('[data-view="usage"]')!.hidden = false;
     els.footNote.innerHTML = '<span class="dot"></span>Served by your local helper on 127.0.0.1 · read-only access to ~/.claude/projects';
     await refreshLocal();
   }

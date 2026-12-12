@@ -1,9 +1,20 @@
 // Heuristic detectors that turn a list of Steps into human-facing Insights.
 
-import type { Step } from './types';
+import type { Step, Usage } from './types';
 
 export type Severity = 'critical' | 'warning' | 'info';
-export type InsightKind = 'loop' | 'oversized' | 'error' | 'expensive' | 'context' | 'parse';
+export type InsightKind = 'loop' | 'oversized' | 'error' | 'expensive' | 'context' | 'cache' | 'parse';
+
+/** Structured, content-free facts about an insight (used to build fix prompts). */
+export interface InsightMeta {
+  tool?: string;
+  count?: number;
+  tokens?: number;
+  /** File paths from tool arguments (e.g. Read file_path). */
+  paths?: string[];
+  ratio?: number;
+  windowLimit?: number;
+}
 
 export interface Insight {
   kind: InsightKind;
@@ -11,6 +22,7 @@ export interface Insight {
   title: string;
   detail: string;
   steps: number[];
+  meta?: InsightMeta;
 }
 
 export interface DetectorOptions {
@@ -20,6 +32,8 @@ export interface DetectorOptions {
   oversizedTokens: number;
   /** Context window limit used for the "near limit" insight. */
   windowLimit: number;
+  /** Real usage totals, when known, for the cache hit-rate insight. */
+  usage?: Usage | null;
 }
 
 export const DEFAULT_DETECTOR_OPTIONS: DetectorOptions = {
@@ -68,21 +82,30 @@ export function detectLoops(steps: Step[], minRepeats = DEFAULT_DETECTOR_OPTIONS
       title: `Loop: ${first.toolName} called ${idx.length}× with identical arguments`,
       detail: first.label,
       steps: idx,
+      meta: { tool: first.toolName, count: idx.length },
     });
   }
   return out;
 }
 
 export function detectErrors(steps: Step[]): Insight[] {
-  return steps
-    .filter((s) => s.isError)
-    .map((s) => ({
-      kind: 'error' as const,
-      severity: 'critical' as const,
-      title: s.role === 'tool_result' ? `Error from ${s.toolName ?? 'tool'}` : `Error in ${s.role} step`,
-      detail: s.label,
-      steps: s.pairIndex !== undefined ? [s.index, s.pairIndex] : [s.index],
-    }));
+  const errs = steps.filter((s) => s.isError);
+  const perTool = new Map<string, number>();
+  for (const s of errs) if (s.toolName) perTool.set(s.toolName, (perTool.get(s.toolName) ?? 0) + 1);
+  return errs.map((s) => ({
+    kind: 'error' as const,
+    severity: 'critical' as const,
+    title: s.role === 'tool_result' ? `Error from ${s.toolName ?? 'tool'}` : `Error in ${s.role} step`,
+    detail: s.label,
+    steps: s.pairIndex !== undefined ? [s.index, s.pairIndex] : [s.index],
+    meta: s.toolName ? { tool: s.toolName, count: perTool.get(s.toolName) } : undefined,
+  }));
+}
+
+function argPath(s: Step | undefined): string | undefined {
+  const a = s?.args as Record<string, unknown> | undefined;
+  const p = a && typeof a === 'object' ? (a.file_path ?? a.path ?? a.notebook_path) : undefined;
+  return typeof p === 'string' ? p : undefined;
 }
 
 export function detectOversized(steps: Step[], threshold = DEFAULT_DETECTOR_OPTIONS.oversizedTokens): Insight[] {
@@ -109,6 +132,12 @@ export function detectOversized(steps: Step[], threshold = DEFAULT_DETECTOR_OPTI
           : `${list.length} oversized results from ${tool}: ${fmt(sum)} tokens${est}`,
       detail: `Largest #${biggest.index + 1}: ${biggest.label}`,
       steps: list.map((s) => s.index),
+      meta: {
+        tool,
+        count: list.length,
+        tokens: sum,
+        paths: [...new Set(list.map((s) => argPath(s.pairIndex !== undefined ? steps[s.pairIndex] : undefined)).filter((p): p is string => !!p))].slice(0, 5),
+      },
     };
   });
 }
@@ -147,6 +176,22 @@ export function runDetectors(
         title: `Context peaked at ${Math.round(pct * 100)}% of the ${Math.round(o.windowLimit / 1000)}k window`,
         detail: `${peakContext.toLocaleString('en-US')} tokens`,
         steps: [],
+        meta: { ratio: pct, windowLimit: o.windowLimit },
+      });
+    }
+  }
+  const u = o.usage;
+  if (u) {
+    const prompt = u.input + u.cacheRead + u.cacheCreation;
+    const rate = prompt ? u.cacheRead / prompt : 0;
+    if (prompt >= 50_000 && rate < 0.5) {
+      out.push({
+        kind: 'cache',
+        severity: 'warning',
+        title: `Low cache hit rate: ${Math.round(rate * 100)}% of prompt tokens read from cache`,
+        detail: `${prompt.toLocaleString('en-US')} prompt tokens, ${u.cacheRead.toLocaleString('en-US')} from cache`,
+        steps: [],
+        meta: { ratio: rate },
       });
     }
   }

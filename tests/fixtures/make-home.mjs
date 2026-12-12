@@ -110,8 +110,8 @@ export function makeHome(root, now = Date.now()) {
     sessionId: s4, cwd: weird, t0: now - 3 * 3_600_000,
     turns: [
       { user: 'Add a CHANGELOG' },
-      { tool: 'Write', input: { file_path: `${weird}/CHANGELOG.md`, content: '# Changelog' }, result: 'File created', usage: u(20_000, 1_000, 0, 500) },
-      { say: 'Added.', usage: u(21_000, 1_000, 0, 100) },
+      { tool: 'Write', input: { file_path: `${weird}/CHANGELOG.md`, content: '# Changelog' }, result: 'File created', usage: u(30_000, 1_000, 0, 500) },
+      { say: 'Added.', usage: u(31_000, 1_000, 0, 100) },
     ],
   }));
 
