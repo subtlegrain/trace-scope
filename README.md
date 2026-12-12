@@ -13,6 +13,17 @@ npx github:subtlegrain/trace-scope
 
 This starts a small local helper (Node 22+, zero runtime dependencies) that serves the app on `http://127.0.0.1:4783/` (or a free port), opens your browser, and adds a **Sessions** sidebar with every session in `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), newest first and searchable by project. Options: `--port <n>`, `--no-open`.
 
+### Usage view
+
+With the helper running, **Usage** aggregates every local session over the last 30 days:
+
+- tokens per day (input, output, cache read, cache write),
+- cost by project and the most expensive sessions, ranked in input-token equivalents (cache read 0.1×, cache write 1.25×, output 5×, the ratios shared by current Claude models; no price table to go stale),
+- cache hit rate, average context peak, and how many sessions reached 80% of the window,
+- which tools burn the most tokens, and loops / errors that recur across sessions of the same project.
+
+Every row opens its session. Files are summarised in one streaming pass each and cached by mtime + size (in memory and in `~/.cache/trace-scope/summaries.json`; set `TRACE_SCOPE_NO_CACHE=1` to skip the disk cache), so only new or changed sessions are re-read.
+
 ### Security model
 
 - Binds to `127.0.0.1` only. Read-only access to the sessions directory.
