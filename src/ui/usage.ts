@@ -30,7 +30,7 @@ export function findingTitle(f: Finding): string {
     case 'context':
       return `${across} reached ≥80% of the context window (worst ${pct(f.ratio ?? 0)})`;
     case 'cache':
-      return `Cache hit rate only ${pct(f.ratio ?? 0)} across ${across}`;
+      return `Cache hit rate only ${pct(f.ratio ?? 0)} in ${across}`;
   }
 }
 
