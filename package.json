@@ -1,27 +1,41 @@
 {
   "name": "trace-scope",
-  "version": "0.1.0",
-  "description": "Drop an agent/LLM transcript, see exactly where the tokens and time went.",
+  "version": "0.2.0",
+  "description": "See where your Claude Code tokens go, and fix the cause in one click. Local helper + in-browser viewer.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "bin": {
+    "trace-scope": "bin/trace-scope.mjs"
+  },
+  "files": [
+    "bin",
+    "server",
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run --pool=forks --maxWorkers=1",
     "typecheck": "tsc --noEmit",
     "gen:samples": "node scripts/gen-samples.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "start": "node bin/trace-scope.mjs",
+    "smoke:helper": "node scripts/smoke-helper.mjs"
   },
-  "license": "MIT",
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "idb-keyval": "^6.3.0",
     "playwright-core": "^1.66.0",
+    "puppeteer-core": "^26.1.0",
     "typescript": "^7.0.2",
     "vite": "^6.4.6",
     "vitest": "^3.2.7"
-  },
-  "dependencies": {
-    "idb-keyval": "^6.3.0"
-  },
-  "private": true,
-  "type": "module"
+  }
 }
