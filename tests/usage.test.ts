@@ -58,14 +58,14 @@ describe('aggregateUsage', () => {
   });
 
   it('sums only sessions inside the window (subagents count toward tokens)', () => {
-    expect(r.totals).toEqual({ input: 41_190, output: 1_600, cacheRead: 292_000, cacheCreation: 113_000 });
+    expect(r.totals).toEqual({ input: 61_190, output: 1_600, cacheRead: 292_000, cacheCreation: 113_000 });
     expect(r.sessions).toBe(3); // s1, s2, s4; s3 is 40 days old, the subagent is not a session
     expect(r.cost).toBeCloseTo(costUnits(r.totals));
   });
 
   it('computes cache hit rate, average peak and sessions near the window', () => {
-    expect(r.cacheHitRate).toBeCloseTo(292_000 / 446_190, 6);
-    expect(r.avgPeak).toBe(Math.round((170_410 + 14_065 + 22_100) / 3));
+    expect(r.cacheHitRate).toBeCloseTo(292_000 / 466_190, 6);
+    expect(r.avgPeak).toBe(Math.round((170_410 + 14_065 + 32_100) / 3));
     expect(r.overLimit).toBe(1);
   });
 
@@ -85,17 +85,17 @@ describe('aggregateUsage', () => {
 
   it('finds loops and errors that recur across sessions, plus oversized/context findings', () => {
     const kinds = r.findings.map((f) => `${f.kind}:${f.projectName}`);
-    expect(kinds).toEqual(['loop:payments', 'error:payments', 'oversized:payments', 'context:payments']);
+    expect(kinds).toEqual(['loop:payments', 'error:payments', 'oversized:payments', `cache:it's "q" $(touch pwned) dir`, 'context:payments']);
     const loop = r.findings[0];
     expect(loop).toMatchObject({ tool: 'Bash', count: 7, label: 'npm test -- --run webhook', project: fx.payments });
     expect(loop.sessions.map((s) => s.id)).toEqual([expect.stringContaining(fx.sessions.s2), expect.stringContaining(fx.sessions.s1)]);
-    expect(r.findings[3].ratio).toBeCloseTo(170_410 / 200_000);
+    expect(r.findings.find((f) => f.kind === 'context')!.ratio).toBeCloseTo(170_410 / 200_000);
   });
 
   it('flags poor caching per project when there is enough traffic', () => {
     const f = crossFindings(all, { limit: 200_000, near: 0.8, lowCache: 0.5 }).find((x) => x.kind === 'cache')!;
     expect(f.project).toBe(fx.weird);
-    expect(f.ratio).toBeCloseTo(2_000 / 104_000, 6);
+    expect(f.ratio).toBeCloseTo(2_000 / 124_000, 6);
   });
 
   it('helpers', () => {
