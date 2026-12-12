@@ -76,6 +76,28 @@ try {
   assert(status === 401, `token-less API call should be 401, got ${status}`);
   errors.splice(0, errors.length, ...errors.filter((e) => !/401/.test(e)));
 
+  // 4. Usage view renders real numbers from the fixture sessions.
+  await page.click('#views [data-view="usage"]');
+  await page.waitForSelector('#usage .u-stats .tile', { timeout: 10_000 });
+  const tilesText = await page.$$eval('#usage .u-stats .tile', (els) => els.map((e) => e.innerText.replace(/\s+/g, ' ')));
+  console.log('usage tiles:', tilesText);
+  const billed = tilesText.find((t) => t.startsWith('Billed tokens'));
+  assert(billed && /448k/.test(billed), `billed tokens should be 448k (41,190 + 1,600 + 292,000 + 113,000 = 447,790), got ${billed}`);
+  assert(tilesText.some((t) => /Cache hit rate 65%/.test(t)), 'cache hit rate 65%');
+  assert(tilesText.some((t) => /80% of window 1 \/ 3/.test(t)), '1 of 3 sessions near the window');
+  const bars = await page.$$eval('#u-chart svg path, #u-chart svg rect:not(.hit)', (els) => els.length);
+  assert(bars >= 3, `daily chart should draw bars, got ${bars}`);
+  const findings = await page.$$eval('#usage .u-findings .ins', (els) => els.map((e) => e.querySelector('.ins-title')?.textContent));
+  console.log('findings:', findings);
+  assert(findings.length === 4 && /Bash loops on the same call in 2 sessions/.test(findings[0]), 'recurring loop finding');
+  const projRows = await page.$$eval('#usage .u-table tbody tr[data-drill-project]', (els) => els.length);
+  assert(projRows === 2, 'two projects');
+  await page.screenshot({ path: join(shots, 'usage.png') });
+  // drill into the most expensive session
+  await page.click('#usage .u-grid section:nth-child(2) tbody tr');
+  await page.waitForFunction(() => !document.body.classList.contains('view-usage') && window.__traceScope.state.view.id.includes('000000000001'), { timeout: 5000 });
+  await page.waitForSelector('.tl-row');
+
   if (existsSync(launchLog)) console.log('launches:', readFileSync(launchLog, 'utf8'));
   assert(!errors.length, 'console errors: ' + errors.join(' | '));
   ok = true;

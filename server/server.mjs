@@ -120,6 +120,10 @@ export function createHelper(opts) {
       const text = await readFile(entry.file, 'utf8');
       return send(res, 200, text, 'application/x-ndjson; charset=utf-8');
     }
+    if (req.method === 'GET' && path === '/api/usage') {
+      const list = await sessions();
+      return send(res, 200, { root, generatedAt: Date.now(), summaries: list });
+    }
     return send(res, 404, { error: 'not found' });
   }
 
