@@ -1,6 +1,7 @@
 // Streaming, line-by-line summary of one Claude Code session file. Never holds
 // the whole file in memory; malformed lines are skipped.
 
+import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { basename, dirname } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -25,6 +26,56 @@ function textOf(content) {
   return content.map((b) => (isObj(b) && b.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(' ');
 }
 
+/** Results above this many (estimated) tokens are "oversized", as in the session view. */
+export const OVERSIZED_TOKENS = 4000;
+/** Identical tool calls in one session needed to count as a loop. */
+export const LOOP_MIN = 3;
+
+const estTokens = (chars) => Math.ceil(chars / 4);
+
+/** Local calendar day (YYYY-MM-DD) of an epoch ms, in the helper's time zone. */
+export function localDay(ms) {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Deterministic JSON with sorted keys, so {a,b} and {b,a} are the same call. */
+function stable(v) {
+  if (v === null || typeof v !== 'object') return JSON.stringify(v) ?? 'undefined';
+  if (Array.isArray(v)) return `[${v.map(stable).join(',')}]`;
+  return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}`;
+}
+const hash = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
+
+function argLabel(input) {
+  if (isObj(input)) {
+    const main = input.command ?? input.file_path ?? input.pattern ?? input.path ?? input.url ?? input.query;
+    if (typeof main === 'string') return oneLine(main, 80);
+  }
+  return oneLine(JSON.stringify(input) ?? '', 80);
+}
+
+function resultChars(content) {
+  if (typeof content === 'string') return content.length;
+  if (!Array.isArray(content)) return content == null ? 0 : JSON.stringify(content).length;
+  let n = 0;
+  for (const b of content) n += isObj(b) && typeof b.text === 'string' ? b.text.length : isObj(b) && b.type === 'image' ? 6000 : 0;
+  return n;
+}
+
+function resultText(content) {
+  if (typeof content === 'string') return content;
+  return Array.isArray(content) ? content.map((b) => (isObj(b) && typeof b.text === 'string' ? b.text : '')).join('\n') : '';
+}
+
+/** Normalised first line of an error, so the same failure groups across sessions. */
+export function errorKey(text) {
+  const line = text.split('\n').map((l) => l.trim()).find((l) => l && !/^<\/?tool_use_error>$/.test(l)) ?? '';
+  return oneLine(line.replace(/<\/?tool_use_error>/g, '').replace(/\b0x[0-9a-f]+\b/gi, 'N').replace(/\d+/g, 'N'), 100);
+}
+
+const isPathLike = (p) => typeof p === 'string' && p.length < 400;
+
 function oneLine(s, max = 100) {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > max ? t.slice(0, max - 1) + '…' : t;
@@ -47,6 +98,16 @@ export function createSummarizer() {
     assistantIds: new Set(),
     perMsg: new Map(),
     skipped: 0,
+    calls: new Map(), // tool_use id -> { name, input }
+    tools: new Map(), // name -> { calls, tokens, resultTokens, errors }
+    sigs: new Map(), // sig -> { tool, count, label }
+    errors: new Map(), // tool + key -> { tool, key, count }
+    oversized: new Map(), // tool -> { count, tokens, paths }
+  };
+  const tool = (name) => {
+    let t = s.tools.get(name);
+    if (!t) s.tools.set(name, (t = { calls: 0, tokens: 0, resultTokens: 0, errors: 0 }));
+    return t;
   };
   return {
     add(r) {
@@ -67,6 +128,33 @@ export function createSummarizer() {
       if (r.type === 'user') {
         const content = m.content;
         const isToolResult = Array.isArray(content) && content.some((b) => isObj(b) && b.type === 'tool_result');
+        if (isToolResult) {
+          for (const b of content) {
+            if (!isObj(b) || b.type !== 'tool_result') continue;
+            const call = s.calls.get(b.tool_use_id);
+            const name = call?.name ?? 'unknown';
+            const t = tool(name);
+            const tok = estTokens(resultChars(b.content));
+            t.tokens += tok;
+            t.resultTokens += tok;
+            if (b.is_error === true) {
+              t.errors++;
+              const key = errorKey(resultText(b.content));
+              const k = `${name}\u0000${key}`;
+              const e = s.errors.get(k);
+              if (e) e.count++;
+              else s.errors.set(k, { tool: name, key, count: 1 });
+            }
+            if (tok > OVERSIZED_TOKENS) {
+              let o = s.oversized.get(name);
+              if (!o) s.oversized.set(name, (o = { count: 0, tokens: 0, paths: [] }));
+              o.count++;
+              o.tokens += tok;
+              const p = isObj(call?.input) ? call.input.file_path ?? call.input.path : undefined;
+              if (isPathLike(p) && !o.paths.includes(p) && o.paths.length < 10) o.paths.push(p);
+            }
+          }
+        }
         if (!isToolResult && !r.isMeta) {
           s.userMessages++;
           if (!s.firstPrompt) {
@@ -79,6 +167,20 @@ export function createSummarizer() {
       const key = (typeof m.id === 'string' && m.id) || (typeof r.uuid === 'string' && r.uuid) || `l${s.assistantIds.size}`;
       s.assistantIds.add(key);
       if (typeof m.model === 'string' && m.model !== '<synthetic>') s.model ??= m.model;
+      if (Array.isArray(m.content)) {
+        for (const b of m.content) {
+          if (!isObj(b) || b.type !== 'tool_use' || typeof b.name !== 'string') continue;
+          if (typeof b.id === 'string' && s.calls.has(b.id)) continue; // repeated streaming line
+          if (typeof b.id === 'string') s.calls.set(b.id, { name: b.name, input: b.input });
+          const t = tool(b.name);
+          t.calls++;
+          t.tokens += estTokens(JSON.stringify(b.input ?? '').length);
+          const sig = hash(`${b.name}\u0000${stable(b.input ?? null)}`);
+          const g = s.sigs.get(sig);
+          if (g) g.count++;
+          else s.sigs.set(sig, { tool: b.name, count: 1, label: argLabel(b.input) });
+        }
+      }
       const u = readUsage(m.usage);
       if (u) {
         const prev = s.perMsg.get(key);
@@ -95,11 +197,21 @@ export function createSummarizer() {
     },
     finish() {
       const usage = { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 };
+      const byDay = {};
+      let peakContext = 0;
       for (const u of s.perMsg.values()) {
         usage.input += u.input;
         usage.output += u.output;
         usage.cacheRead += u.cacheRead;
         usage.cacheCreation += u.cacheCreation;
+        peakContext = Math.max(peakContext, u.input + u.cacheRead + u.cacheCreation + u.output);
+        const ts = u.ts ?? s.start;
+        if (ts === undefined) continue;
+        const d = (byDay[localDay(ts)] ??= { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 });
+        d.input += u.input;
+        d.output += u.output;
+        d.cacheRead += u.cacheRead;
+        d.cacheCreation += u.cacheCreation;
       }
       return {
         sessionId: s.sessionId,
@@ -110,6 +222,12 @@ export function createSummarizer() {
         end: s.end,
         messages: s.userMessages + s.assistantIds.size,
         usage,
+        byDay,
+        peakContext,
+        tools: Object.fromEntries(s.tools),
+        loops: [...s.sigs.entries()].filter(([, g]) => g.count >= LOOP_MIN).map(([sig, g]) => ({ sig, ...g })),
+        errors: [...s.errors.values()],
+        oversized: Object.fromEntries(s.oversized),
         skipped: s.skipped,
         _perMsg: s.perMsg,
       };
