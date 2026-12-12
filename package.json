@@ -1,0 +1,27 @@
+{
+  "name": "trace-scope",
+  "version": "0.1.0",
+  "description": "Drop an agent/LLM transcript, see exactly where the tokens and time went.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "gen:samples": "node scripts/gen-samples.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  },
+  "dependencies": {
+    "idb-keyval": "^6.3.0"
+  },
+  "private": true,
+  "type": "module"
+}

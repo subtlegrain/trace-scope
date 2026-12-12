@@ -1,0 +1,12 @@
+[
+  { "role": "user", "content": "Find the refund policy" },
+  { "role": "assistant", "content": null, "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "search", "arguments": "{\"q\":\"refund\",\"k\":5}" } }] },
+  { "role": "tool", "tool_call_id": "c1", "content": "no results" },
+  { "role": "assistant", "content": null, "tool_calls": [{ "id": "c2", "type": "function", "function": { "name": "search", "arguments": "{\"k\":5,\"q\":\"refund\"}" } }] },
+  { "role": "tool", "tool_call_id": "c2", "content": "no results" },
+  { "role": "assistant", "content": null, "tool_calls": [{ "id": "c3", "type": "function", "function": { "name": "search", "arguments": "{\"q\":\"refund\",\"k\":5}" } }] },
+  { "role": "tool", "tool_call_id": "c3", "content": "no results" },
+  { "role": "assistant", "content": null, "tool_calls": [{ "id": "c4", "type": "function", "function": { "name": "search", "arguments": "{\"q\":\"refunds policy\",\"k\":5}" } }] },
+  { "role": "tool", "tool_call_id": "c4", "content": "doc:1 Refund policy" },
+  { "role": "assistant", "content": "Found it: doc:1." }
+]

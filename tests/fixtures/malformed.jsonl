@@ -1,0 +1,6 @@
+{"role":"user","content":"hello"}
+{"role":"assistant","content":[{"type":"text","text":"hi"},{"type":"tool_use","id":"t1","name":"echo","input":{"x":1}}]}
+{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1"}]   <<< truncated garbage
+{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"1"}]}
+not json at all
+{"role":"assistant","content":[{"type":"text","text":"done"}]}

@@ -1,0 +1,20 @@
+[
+  { "role": "system", "content": "You are a weather assistant." },
+  { "role": "user", "content": "Weather in Paris and Berlin?" },
+  {
+    "role": "assistant",
+    "content": null,
+    "tool_calls": [
+      { "id": "call_paris", "type": "function", "function": { "name": "get_weather", "arguments": "{\"city\":\"Paris\"}" } },
+      { "id": "call_berlin", "type": "function", "function": { "name": "get_weather", "arguments": "{\"city\":\"Berlin\"}" } }
+    ],
+    "usage": { "prompt_tokens": 100, "completion_tokens": 30, "total_tokens": 130 }
+  },
+  { "role": "tool", "tool_call_id": "call_berlin", "content": "{\"temp_c\": 4, \"sky\": \"overcast\"}" },
+  { "role": "tool", "tool_call_id": "call_paris", "content": "{\"temp_c\": 9, \"sky\": \"sunny\"}" },
+  {
+    "role": "assistant",
+    "content": "Paris: 9°C and sunny. Berlin: 4°C and overcast.",
+    "usage": { "prompt_tokens": 180, "completion_tokens": 20, "total_tokens": 200, "prompt_tokens_details": { "cached_tokens": 80 } }
+  }
+]
