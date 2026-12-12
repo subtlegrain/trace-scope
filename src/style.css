@@ -154,6 +154,38 @@ kbd {
 .sb-meta { color: var(--faint); font: 10.5px var(--mono); }
 .sb-empty { padding: 14px 10px; color: var(--faint); font-size: 12px; }
 
+/* ---------- views ---------- */
+.views { margin-right: 4px; }
+body.view-usage .s-only, body.view-usage #stats, body.view-usage .grid { display: none !important; }
+body.view-usage .format { display: none; }
+.usage { display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px; }
+.usage .stats { margin: 0; }
+.u-loading { padding: 40px; text-align: center; color: var(--faint); }
+.u-chart { height: 190px; cursor: default; }
+.u-chart svg { overflow: visible; }
+.u-chart .hit:hover { fill: rgba(255, 255, 255, .035); }
+.chart-tip .sw { width: 8px; height: 8px; margin-right: 4px; vertical-align: 0; }
+.chart-tip b { font-weight: 600; }
+.chk { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.chk input { margin: 0; accent-color: var(--accent); }
+.u-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.u-grid .panel { max-height: 460px; }
+.u-grid .panel > table, .u-grid .panel > ul { overflow: auto; display: block; }
+.u-table { display: table !important; table-layout: fixed; }
+.u-table td.ell { overflow: hidden; text-overflow: ellipsis; max-width: 0; width: 55%; }
+.u-table tbody tr { cursor: pointer; }
+.u-table .tbar { width: calc(100% - 52px); }
+.u-table td:nth-child(3) { width: auto; }
+.tile.bad b, .warnc { color: var(--amber); }
+.tile.bad b { color: var(--red); }
+.tile.warnc b { color: var(--amber); }
+.u-findings .ins { align-items: flex-start; }
+.u-findings .ins::before { content: ''; flex: none; width: 3px; align-self: stretch; border-radius: 2px; background: var(--amber); }
+.u-findings .sev-critical::before { background: var(--red); }
+.u-findings .ins-body { flex: 1; }
+.u-findings .proj { color: var(--muted); }
+.ins-act { flex: none; display: flex; align-items: center; gap: 6px; }
+
 /* ---------- stats ---------- */
 .stats {
   display: flex; gap: 1px;
@@ -400,6 +432,7 @@ kbd {
 }
 @media (max-width: 1020px) {
   .sidebar { width: 220px; }
+  .u-grid { grid-template-columns: minmax(0, 1fr); }
   .grid { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'chart' 'insights' 'timeline' 'detail' 'tools'; }
   .detail-panel { position: static; max-height: none; }
   .stats { flex-wrap: wrap; }

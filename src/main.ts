@@ -3,11 +3,13 @@ import { contextSeries, filterSteps, toolTable, totals, waterfall, type Totals }
 import { detectLoops, mostExpensiveStep, runDetectors, type Insight } from './core/detectors';
 import { parseTrace } from './core/normalize';
 import type { Trace } from './core/types';
-import { hasHelper, listSessions as listLocal, sessionText, type LocalSession } from './helper';
+import { aggregateUsage, type SessionSummary, type UsageReport } from './core/usage';
+import { hasHelper, listSessions as listLocal, sessionText, usageSummaries, type LocalSession } from './helper';
 import { ContextChart } from './ui/chart';
 import { renderDetail } from './ui/detail';
 import { formatName, renderInsights, renderStats, renderTools } from './ui/panels';
 import { matchSessions, renderSidebar } from './ui/sidebar';
+import { dailyChart, renderUsage } from './ui/usage';
 import * as store from './ui/storage';
 import { Timeline } from './ui/timeline';
 import { $, esc, fmtMs, fmtTokens, ToolColors } from './ui/util';
@@ -48,6 +50,10 @@ const state = {
   local: [] as LocalSession[],
   sbQuery: '',
   sbSubagents: false,
+  page: 'session' as 'session' | 'usage',
+  summaries: null as SessionSummary[] | null,
+  report: null as UsageReport | null,
+  showCacheRead: false,
 };
 
 const LOCAL_PREFIX = 'cc:';
@@ -80,6 +86,8 @@ const els = {
   sbRefresh: $<HTMLButtonElement>('#sb-refresh'),
   sbSub: $<HTMLInputElement>('#sb-subagents'),
   footNote: $('#foot-note'),
+  views: $('#views'),
+  usage: $('#usage'),
 };
 
 const chart = new ContextChart($('#chart'), (i) => select(i));
@@ -351,6 +359,7 @@ els.limit.addEventListener('change', () => {
   }
   state.limit = n;
   void store.setPref('limit', n);
+  if (state.page === 'usage') renderUsageView();
   if (state.view) {
     state.view.insights = runDetectors(state.view.trace.steps, state.view.totals.peakContext, { windowLimit: n });
     renderAll();
@@ -482,6 +491,75 @@ window.addEventListener('paste', (e) => {
   void ingestFile(new File([text], `pasted-${new Date().toISOString().slice(11, 19)}.jsonl`));
 });
 
+/* ---------------- usage view ---------------- */
+
+function setPage(page: 'session' | 'usage') {
+  state.page = page;
+  document.body.classList.toggle('view-usage', page === 'usage');
+  els.usage.hidden = page !== 'usage';
+  for (const b of els.views.querySelectorAll<HTMLButtonElement>('[data-view]')) {
+    b.classList.toggle('on', b.dataset.view === page);
+    b.setAttribute('aria-selected', String(b.dataset.view === page));
+  }
+  if (page === 'usage') void loadUsage();
+  else if (state.view) renderAll();
+}
+
+function renderUsageView() {
+  if (!state.summaries) return;
+  const t0 = performance.now();
+  state.report = aggregateUsage(state.summaries, { now: Date.now(), days: 30, windowLimit: state.limit });
+  renderUsage(els.usage, state.report, { limit: state.limit, showCacheRead: state.showCacheRead });
+  els.tlMeta.dataset.usageMs = String(Math.round(performance.now() - t0));
+}
+
+let usageLoading: Promise<void> | null = null;
+function loadUsage(): Promise<void> {
+  if (usageLoading) return usageLoading;
+  if (!state.summaries) els.usage.innerHTML = '<div class="u-loading">Scanning ~/.claude/projects… (cached per file after the first run)</div>';
+  usageLoading = usageSummaries()
+    .then(({ summaries }) => {
+      state.summaries = summaries;
+      renderUsageView();
+    })
+    .catch((err) => {
+      els.usage.innerHTML = `<div class="u-loading">Could not load usage: ${esc((err as Error).message)}</div>`;
+    })
+    .finally(() => (usageLoading = null));
+  return usageLoading;
+}
+
+els.views.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-view]');
+  if (b) setPage(b.dataset.view as 'session' | 'usage');
+});
+els.usage.addEventListener('change', (e) => {
+  if ((e.target as HTMLElement).id !== 'u-cache') return;
+  state.showCacheRead = (e.target as HTMLInputElement).checked;
+  renderUsageView();
+});
+els.usage.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  if (t.closest('button, a, input, label')) return;
+  const row = t.closest<HTMLElement>('[data-drill]');
+  if (!row?.dataset.drill) return;
+  const project = row.dataset.drillProject;
+  if (project) {
+    els.sbFilter.value = project;
+    state.sbQuery = project;
+  }
+  setPage('session');
+  void openLocal(row.dataset.drill);
+});
+let resizeTimer = 0;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(() => {
+    const el = els.usage.querySelector<HTMLElement>('#u-chart');
+    if (state.page === 'usage' && el && state.report) dailyChart(el, state.report.days, state.showCacheRead);
+  }, 120);
+});
+
 let sbTimer = 0;
 els.sbFilter.addEventListener('input', () => {
   clearTimeout(sbTimer);
@@ -494,13 +572,20 @@ els.sbSub.addEventListener('change', () => {
   state.sbSubagents = els.sbSub.checked;
   renderLocalList();
 });
-els.sbRefresh.addEventListener('click', () => void refreshLocal().then(() => toast('Session list refreshed')));
+els.sbRefresh.addEventListener('click', () =>
+  void refreshLocal().then(() => {
+    state.summaries = null;
+    if (state.page === 'usage') void loadUsage();
+    toast('Session list refreshed');
+  }),
+);
 // New sessions appear when you come back to the tab.
 let lastFocusRefresh = Date.now();
 window.addEventListener('focus', () => {
   if (!hasHelper || Date.now() - lastFocusRefresh < 15_000) return;
   lastFocusRefresh = Date.now();
   void refreshLocal();
+  if (state.page === 'usage') void loadUsage();
 });
 
 /* ---------------- boot ---------------- */
@@ -514,6 +599,7 @@ async function boot() {
   if (hasHelper) {
     document.body.classList.add('has-helper');
     els.sidebar.hidden = false;
+    els.views.hidden = false;
     els.footNote.innerHTML = '<span class="dot"></span>Served by your local helper on 127.0.0.1 · read-only access to ~/.claude/projects';
     await refreshLocal();
   }

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { defaultCachePath, SummaryCache } from '../server/cache.mjs';
 import { createHelper } from '../server/server.mjs';
 
 const HELP = `trace-scope: local viewer for your Claude Code sessions
@@ -64,7 +65,8 @@ if (!existsSync(join(distDir, 'index.html'))) {
   process.exit(1);
 }
 
-const helper = createHelper({ distDir });
+const cache = new SummaryCache(process.env, { persistPath: process.env.TRACE_SCOPE_NO_CACHE ? undefined : defaultCachePath() });
+const helper = createHelper({ distDir, cache });
 const port = await helper.listen(opts.port);
 const url = `http://127.0.0.1:${port}/`;
 console.log(`trace-scope is running at ${url}`);

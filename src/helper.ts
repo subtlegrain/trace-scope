@@ -4,6 +4,7 @@
 // app runs fully offline with drag-and-drop.
 
 import type { Usage } from './core/types';
+import type { SessionSummary } from './core/usage';
 
 const meta = typeof document !== 'undefined' ? document.querySelector<HTMLMetaElement>('meta[name="trace-scope-token"]') : null;
 const token = meta?.content || null;
@@ -52,3 +53,4 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 
 export const listSessions = () => api<{ root: string; sessions: LocalSession[] }>('/api/sessions');
 export const sessionText = (id: string) => api<string>(`/api/sessions/${encodeURIComponent(id)}`);
+export const usageSummaries = () => api<{ root: string; generatedAt: number; summaries: SessionSummary[] }>('/api/usage');
